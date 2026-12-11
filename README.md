@@ -103,6 +103,25 @@ AnalogReadSerial, SerialEcho, ASCIITable, PlotterWaves e altri.
 
 ## Installazione
 
+### Binari pronti
+
+Scarica l'archivio per il tuo sistema dalla pagina
+[**Releases**](https://github.com/matthias-peterlini/Better-ArduinoIDE/releases/latest):
+
+| Sistema | File |
+|---|---|
+| Linux x86_64 | `better-arduino-ide-<versione>-linux-x86_64.tar.gz` |
+| Windows x86_64 | `better-arduino-ide-<versione>-windows-x86_64.zip` |
+| macOS Apple Silicon | `better-arduino-ide-<versione>-macos-arm64.tar.gz` |
+| macOS Intel | `better-arduino-ide-<versione>-macos-x86_64.tar.gz` |
+
+Estrai l'archivio e avvia `better-arduino-ide` (`better-arduino-ide.exe` su
+Windows). È un singolo eseguibile, senza installazione. Ogni archivio ha il
+suo file `.sha256` per verificarne l'integrità.
+
+> Su macOS i binari non sono firmati: al primo avvio usa *clic destro → Apri*,
+> oppure `xattr -d com.apple.quarantine better-arduino-ide`.
+
 ### Da sorgente
 
 Serve [Rust](https://rustup.rs) stabile (edizione 2024).
@@ -251,7 +270,8 @@ diversi esempi per Uno, Mega, Nano e Leonardo con il toolchain AVR.
 - [ ] Download nativo dei pacchetti (senza `arduino-cli`)
 - [ ] Upload OTA / porte di rete
 - [ ] Debugger
-- [ ] Pacchetti di installazione per ogni sistema
+- [x] Binari pronti per Linux, Windows e macOS
+- [ ] Installer nativi (.msi, .dmg, .deb)
 
 ## Autore
 
