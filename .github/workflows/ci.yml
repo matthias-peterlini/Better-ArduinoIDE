@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64,   os: ubuntu-latest,  artifact: better-arduino-ide-linux-x86_64,   bin: better-arduino-ide }
+          - { name: Windows x86_64, os: windows-latest, artifact: better-arduino-ide-windows-x86_64, bin: better-arduino-ide.exe }
+          - { name: macOS arm64,    os: macos-latest,   artifact: better-arduino-ide-macos-arm64,    bin: better-arduino-ide }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/release/${{ matrix.bin }}
+
+  avr-integration:
+    name: Real AVR build (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install AVR toolchain and core
+        run: sudo apt-get update && sudo apt-get install -y gcc-avr avr-libc arduino-core-avr
+      - name: Compile examples for several boards
+        run: |
+          cargo build --release
+          for ex in Blink Fade BlinkWithoutDelay SerialEcho PlotterWaves; do
+            mkdir -p /tmp/ex/$ex
+            ./target/release/better-arduino-ide example $ex > /tmp/ex/$ex/$ex.ino
+            for b in uno mega nano leonardo; do
+              ./target/release/better-arduino-ide compile -b arduino:avr:$b /tmp/ex/$ex
+            done
+          done
