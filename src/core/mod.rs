@@ -5,6 +5,7 @@ pub mod cli_backend;
 pub mod examples;
 pub mod format;
 pub mod library;
+pub mod packages;
 pub mod platform;
 pub mod ports;
 pub mod prefs;

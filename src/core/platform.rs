@@ -97,6 +97,10 @@ pub struct Platform {
     pub boards_props: Props,
     pub programmers: Props,
     pub boards: Vec<Board>,
+    /// Tool versions the platform was released with, from the
+    /// `installed.json` the Boards Manager (or arduino-cli) writes:
+    /// `(packager, name, version)`.
+    pub tool_deps: Vec<(String, String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -115,20 +119,42 @@ pub struct Hardware {
 
 /// Compare dotted versions numerically (`1.8.10` > `1.8.9`).
 pub fn cmp_versions(a: &str, b: &str) -> Ordering {
-    let pa: Vec<&str> = a.split(['.', '-', '+']).collect();
-    let pb: Vec<&str> = b.split(['.', '-', '+']).collect();
-    for i in 0..pa.len().max(pb.len()) {
-        let x = pa.get(i).copied().unwrap_or("0");
-        let y = pb.get(i).copied().unwrap_or("0");
-        let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
-            (Ok(x), Ok(y)) => x.cmp(&y),
-            _ => x.cmp(y),
-        };
+    // Semver-like and total: `MAIN[-PRERELEASE][+BUILD]`, where a release
+    // sorts after its pre-releases and non-numeric parts never break the order.
+    fn split(v: &str) -> (&str, Option<&str>) {
+        let v = v.trim().trim_start_matches('v');
+        let v = v.split('+').next().unwrap_or(v);
+        match v.split_once('-') {
+            Some((m, p)) => (m, Some(p)),
+            None => (v, None),
+        }
+    }
+    fn key(s: &str) -> (u8, u64, &str) {
+        match s.parse::<u64>() {
+            Ok(n) => (0, n, ""),
+            Err(_) => (1, 0, s),
+        }
+    }
+    let (ma, pa) = split(a);
+    let (mb, pb) = split(b);
+    let sa: Vec<&str> = ma.split('.').collect();
+    let sb: Vec<&str> = mb.split('.').collect();
+    for i in 0..sa.len().max(sb.len()) {
+        let ord = key(sa.get(i).copied().unwrap_or("0")).cmp(&key(sb.get(i).copied().unwrap_or("0")));
         if ord != Ordering::Equal {
             return ord;
         }
     }
-    Ordering::Equal
+    match (pa, pb) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(pa), Some(pb)) => {
+            let ia: Vec<_> = pa.split(['.', '-']).map(key).collect();
+            let ib: Vec<_> = pb.split(['.', '-']).map(key).collect();
+            ia.cmp(&ib)
+        }
+    }
 }
 
 fn subdirs(p: &Path) -> Vec<PathBuf> {
@@ -174,6 +200,7 @@ impl Platform {
             .map(str::to_string)
             .unwrap_or_else(|| format!("{vendor}:{arch}"));
         let boards = parse_boards(vendor, arch, &boards_props);
+        let tool_deps = read_installed_json(&path.join("installed.json"), arch);
         Some(Platform {
             vendor: vendor.into(),
             arch: arch.into(),
@@ -184,6 +211,7 @@ impl Platform {
             boards_props,
             programmers,
             boards,
+            tool_deps,
         })
     }
 
@@ -349,6 +377,10 @@ impl Dirs {
                 extra_libraries.push(root.join("libraries"));
             }
         }
+        // Same overrides as arduino-cli.
+        let env_dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        let data = env_dir("ARDUINO_DIRECTORIES_DATA").unwrap_or(data);
+        let sketchbook = env_dir("ARDUINO_DIRECTORIES_USER").unwrap_or(sketchbook);
         Dirs {
             data,
             sketchbook,
@@ -435,8 +467,12 @@ impl Hardware {
             .collect()
     }
 
-    /// `runtime.tools.*` properties for all installed tools.
-    pub fn tool_props(&self, preferred_vendor: &str) -> Props {
+    /// `runtime.tools.*` properties for all installed tools. The newest
+    /// version wins (tools of `platform`'s vendor first), except that the
+    /// exact versions `platform` declares as dependencies take precedence,
+    /// as in arduino-cli.
+    pub fn tool_props(&self, platform: &Platform) -> Props {
+        let preferred_vendor = platform.vendor.as_str();
         let mut p = Props::new();
         let mut tools: Vec<&Tool> = self.tools.iter().collect();
         // Lowest priority first, so that later inserts override.
@@ -450,13 +486,89 @@ impl Hardware {
             p.set(format!("runtime.tools.{}.path", t.name), path.clone());
             p.set(format!("runtime.tools.{}-{}.path", t.name, t.version), path);
         }
+        for (packager, name, version) in &platform.tool_deps {
+            if let Some(t) = self
+                .tools
+                .iter()
+                .find(|t| &t.vendor == packager && &t.name == name && &t.version == version)
+            {
+                p.set(
+                    format!("runtime.tools.{name}.path"),
+                    t.path.to_string_lossy().into_owned(),
+                );
+            }
+        }
         p
     }
+}
+
+/// Read the tool dependencies of the `arch` platform from an
+/// `installed.json` (package index format). Missing or invalid -> empty.
+fn read_installed_json(path: &Path, arch: &str) -> Vec<(String, String, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    for pkg in v.get("packages").and_then(|p| p.as_array()).into_iter().flatten() {
+        for plat in pkg.get("platforms").and_then(|p| p.as_array()).into_iter().flatten() {
+            if s(plat, "architecture") != arch {
+                continue;
+            }
+            for dep in plat
+                .get("toolsDependencies")
+                .and_then(|p| p.as_array())
+                .into_iter()
+                .flatten()
+            {
+                out.push((s(dep, "packager"), s(dep, "name"), s(dep, "version")));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_order() {
+        use Ordering::*;
+        assert_eq!(cmp_versions("1.8.10", "1.8.9"), Greater);
+        assert_eq!(cmp_versions("1.8", "1.8.0"), Equal);
+        assert_eq!(cmp_versions("1.0.0-rc1", "1.0.0"), Less);
+        assert_eq!(cmp_versions("2.0.18-arduino.5", "2.0.18-20240930.arduino3"), Greater);
+        assert_eq!(
+            cmp_versions("7.3.0-atmel3.6.1-arduino7", "7.3.0-atmel3.6.1-arduino5"),
+            Greater
+        );
+        // Must be a total order: sorting a messy list must not panic.
+        let mut v = vec![
+            "2.0.18-arduino.5",
+            "2.0.18-20240930.arduino3",
+            "1.0.0",
+            "1.0",
+            "7-2017q4",
+            "4.8.3-2014q1",
+            "0.10.0-arduino1-static",
+            "a",
+            "1.0.0-rc1",
+            "1.6.0-arduino",
+            "",
+            "1.0.0+build",
+            "10",
+            "2.x",
+        ];
+        for _ in 0..50 {
+            v.sort_by(|a, b| cmp_versions(a, b));
+            v.reverse();
+            v.sort_by(|a, b| cmp_versions(b, a));
+        }
+    }
 
     #[test]
     fn fqbn_roundtrip() {
@@ -498,6 +610,7 @@ mod tests {
             boards_props: p,
             programmers: Props::new(),
             boards,
+            tool_deps: Vec::new(),
         };
         let bp = plat
             .board_props(&Fqbn::parse("arduino:avr:mega:cpu=atmega2560").unwrap())

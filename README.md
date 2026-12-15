@@ -89,8 +89,14 @@ ricette e gli stessi flag definiti dalla piattaforma.
 - Rilevamento nativo delle porte seriali con VID/PID; la scheda collegata viene
   riconosciuta e selezionata automaticamente
 - Selettore scheda/porta con ricerca
-- Boards Manager e Library Manager (download tramite `arduino-cli`, se presente;
-  i pacchetti installati vengono comunque rilevati in modo nativo)
+- **Tutte le schede ufficiali Arduino già pronte**: al primo avvio l'IDE scarica e
+  installa da solo, in background, tutte le piattaforme ufficiali (AVR per prima,
+  così Uno/Nano/Mega sono pronte in pochi secondi)
+- Boards Manager **nativo** (nessun `arduino-cli` necessario): indice dei
+  pacchetti, download con verifica SHA-256, installazione/aggiornamento/rimozione,
+  versioni dei tool fissate come nell'IDE ufficiale
+- Library Manager (download tramite `arduino-cli`, se presente; le librerie
+  installate vengono comunque rilevate in modo nativo)
 - Menu *Includi libreria* ed esempi delle librerie installate
 
 **Serial Monitor e Serial Plotter**
@@ -146,15 +152,24 @@ Better Arduino IDE usa le piattaforme che trova in:
 | `/usr/share/arduino/hardware/…` | Pacchetti di sistema (es. Debian/Ubuntu `arduino-core-avr`) |
 | `~/Arduino/libraries`, librerie della piattaforma, `/usr/share/arduino/libraries` | Librerie |
 
-Il modo più veloce per partire su Debian/Ubuntu:
+**Non serve installare niente a mano.** Al primo avvio Better Arduino IDE
+installa automaticamente tutte le schede ufficiali Arduino (AVR, megaAVR, SAM,
+SAMD, Renesas UNO R4/Portenta C33, mbed Nano/Portenta/GIGA/Opta/RP2040, Zephyr,
+ESP32 Nano, nRF52…): circa 0,9 GB di download e ~5,7 GB su disco. L'avanzamento
+compare nella barra di stato (clic per aprire il Boards Manager) e si può
+annullare in qualsiasi momento. L'installazione automatica si disattiva in
+*Preferenze → Schede*; dal Boards Manager c'è anche il pulsante
+**Installa tutte le schede Arduino**.
+
+Lo stesso dal terminale:
 
 ```bash
-sudo apt install gcc-avr avr-libc avrdude arduino-core-avr
+better-arduino-ide core install --all-arduino   # tutte le schede ufficiali
+better-arduino-ide core install arduino:avr     # solo AVR (~50 MB)
 ```
 
-Per installare altre piattaforme (ESP32, RP2040, SAMD…) dal Boards Manager,
-metti [`arduino-cli`](https://arduino.github.io/arduino-cli/latest/installation/)
-nel `PATH` (o indica il percorso in *Preferenze*).
+Le cartelle si possono spostare con le variabili `ARDUINO_DIRECTORIES_DATA` e
+`ARDUINO_DIRECTORIES_USER` (le stesse di `arduino-cli`).
 
 ## Uso
 
@@ -188,6 +203,11 @@ better-arduino-ide compile -b arduino:avr:uno ~/Arduino/Blink
 better-arduino-ide compile -b arduino:avr:mega:cpu=atmega2560 -v --warnings all ./MySketch
 better-arduino-ide upload  -b arduino:avr:uno -p /dev/ttyACM0 ./MySketch
 better-arduino-ide boards       # schede installate
+better-arduino-ide core list    # piattaforme installate e disponibili
+better-arduino-ide core search esp32
+better-arduino-ide core install arduino:samd arduino:renesas_uno
+better-arduino-ide core install --all-arduino
+better-arduino-ide core uninstall arduino:mbed_giga
 better-arduino-ide ports        # porte seriali e schede riconosciute
 better-arduino-ide examples     # esempi integrati
 better-arduino-ide --help
@@ -214,7 +234,8 @@ src/
 │   ├── format.rs      Auto Format
 │   ├── examples.rs    esempi integrati
 │   ├── prefs.rs       preferenze (JSON)
-│   └── cli_backend.rs Boards/Library Manager via arduino-cli
+│   ├── packages.rs    Boards Manager nativo: indice, download, verifica, estrazione
+│   └── cli_backend.rs Library Manager via arduino-cli
 └── ui/                interfaccia egui/eframe
     ├── app.rs         finestra principale, menu, pannelli, dialoghi
     ├── editor.rs      editor di codice e operazioni sul testo
@@ -256,8 +277,8 @@ diversi esempi per Uno, Mega, Nano e Leonardo con il toolchain AVR.
 
 ## Limiti attuali
 
-- Il download di nuove piattaforme/librerie passa per `arduino-cli`; tutto il
-  resto (build, upload, porte, monitor) è nativo.
+- Il download di nuove librerie passa ancora per `arduino-cli`; tutto il resto
+  (schede, build, upload, porte, monitor) è nativo.
 - La scoperta delle librerie è statica: un `#include` dentro un `#if` falso può
   comunque far includere una libreria installata (di solito innocuo).
 - I prototipi non vengono generati per le funzioni template (come nell'IDE
@@ -267,7 +288,8 @@ diversi esempi per Uno, Mega, Nano e Leonardo con il toolchain AVR.
 ## Roadmap
 
 - [ ] Completamento del codice tramite `clangd`
-- [ ] Download nativo dei pacchetti (senza `arduino-cli`)
+- [x] Boards Manager nativo, con tutte le schede ufficiali preinstallate
+- [ ] Library Manager nativo (senza `arduino-cli`)
 - [ ] Upload OTA / porte di rete
 - [ ] Debugger
 - [x] Binari pronti per Linux, Windows e macOS

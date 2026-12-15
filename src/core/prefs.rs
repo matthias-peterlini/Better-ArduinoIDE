@@ -29,6 +29,10 @@ pub struct Prefs {
     pub monitor_timestamps: bool,
     pub plotter_points: usize,
     pub additional_urls: Vec<String>,
+    /// Install every official Arduino platform on first start.
+    pub auto_install_boards: bool,
+    /// Set once the first-start installation has completed.
+    pub boards_auto_installed: bool,
 }
 
 impl Default for Prefs {
@@ -55,6 +59,8 @@ impl Default for Prefs {
             monitor_timestamps: false,
             plotter_points: 500,
             additional_urls: Vec::new(),
+            auto_install_boards: true,
+            boards_auto_installed: false,
         }
     }
 }

@@ -15,6 +15,12 @@ USAGE:
     better-arduino-ide compile -b FQBN SKETCH   [-v] [--warnings LEVEL] [-j N] [--build-path DIR] [--export]
     better-arduino-ide upload  -b FQBN -p PORT SKETCH [-v] [--programmer ID]
     better-arduino-ide boards                   list installed boards
+    better-arduino-ide core update-index        download the board package index
+    better-arduino-ide core list                installed and available platforms
+    better-arduino-ide core search [TEXT]       search platforms in the index
+    better-arduino-ide core install ID[@VER]... install platforms (e.g. arduino:avr)
+    better-arduino-ide core install --all-arduino   install every official Arduino platform
+    better-arduino-ide core uninstall ID        remove a platform
     better-arduino-ide ports                    list serial ports
     better-arduino-ide examples                 list built-in examples
     better-arduino-ide example NAME             print a built-in example
@@ -77,6 +83,13 @@ pub fn run(args: &[String]) -> Option<i32> {
             }
             Some(0)
         }
+        "core" => Some(match core_cmd(&args[1..]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("Error: {e:#}");
+                1
+            }
+        }),
         "compile" | "upload" => Some(match compile_upload(cmd == "upload", &args[1..]) {
             Ok(()) => 0,
             Err(e) => {
@@ -85,6 +98,95 @@ pub fn run(args: &[String]) -> Option<i32> {
             }
         }),
         _ => None,
+    }
+}
+
+fn core_cmd(args: &[String]) -> anyhow::Result<()> {
+    use better_arduino_ide::core::packages::{self, PackageManager, Progress, human_size};
+    use better_arduino_ide::core::prefs::Prefs;
+    let dirs = Dirs::detect();
+    let prefs = Prefs::load();
+    let pm = PackageManager::new(&dirs.data, &prefs.additional_urls);
+    let last_pct = std::sync::Mutex::new((String::new(), u64::MAX));
+    let progress: packages::ProgressFn = Arc::new(move |p| match p {
+        Progress::Message(m) => println!("{m}"),
+        Progress::Download { file, done, total } if total > 0 => {
+            let pct = done * 100 / total;
+            let mut l = last_pct.lock().unwrap();
+            if l.0 != file || pct / 10 != l.1 / 10 {
+                println!("  {file}: {pct}% of {}", human_size(total));
+                *l = (file, pct);
+            }
+        }
+        Progress::Download { .. } => {}
+    });
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    match sub {
+        "update-index" => pm.update_index(&progress),
+        "list" | "search" => {
+            let idx = pm.index(&progress)?;
+            let hw = Hardware::scan(&dirs);
+            let q = args.get(1).map(|s| s.to_lowercase()).unwrap_or_default();
+            for p in packages::platforms(&idx) {
+                let installed = packages::installed_version(&hw, &p.id);
+                if sub == "list" && installed.is_none() {
+                    continue;
+                }
+                let hay = format!("{} {} {}", p.id, p.name, p.boards.join(" ")).to_lowercase();
+                if !q.is_empty() && !hay.contains(&q) {
+                    continue;
+                }
+                println!(
+                    "{:<28} {:<10} {:<12} {}{}",
+                    p.id,
+                    p.latest(),
+                    installed.as_deref().unwrap_or("-"),
+                    p.name,
+                    if p.deprecated { " (deprecated)" } else { "" }
+                );
+            }
+            Ok(())
+        }
+        "install" => {
+            let idx = pm.index(&progress)?;
+            let mut ids: Vec<(String, Option<String>)> = Vec::new();
+            for a in &args[1..] {
+                if a == "--all-arduino" {
+                    ids.extend(
+                        packages::official_arduino_platforms(&idx)
+                            .into_iter()
+                            .map(|p| (p.id, None)),
+                    );
+                } else {
+                    let (id, ver) = match a.split_once('@') {
+                        Some((i, v)) => (i.to_string(), Some(v.to_string())),
+                        None => (a.clone(), None),
+                    };
+                    ids.push((id, ver));
+                }
+            }
+            if ids.is_empty() {
+                anyhow::bail!("nothing to install (e.g. `core install arduino:avr`)");
+            }
+            let mut failed = Vec::new();
+            for (id, ver) in &ids {
+                if let Err(e) = pm.install(&idx, id, ver.as_deref(), &progress) {
+                    eprintln!("Error installing {id}: {e:#}");
+                    failed.push(id.clone());
+                }
+            }
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                anyhow::bail!("failed: {}", failed.join(", "))
+            }
+        }
+        "uninstall" | "remove" => {
+            let id = args.get(1).ok_or_else(|| anyhow::anyhow!("missing platform id"))?;
+            let idx = pm.load_index().ok();
+            pm.uninstall(idx.as_ref(), id, &progress)
+        }
+        _ => anyhow::bail!("unknown core command '{sub}' (update-index, list, search, install, uninstall)"),
     }
 }
 

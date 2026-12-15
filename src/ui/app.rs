@@ -2,7 +2,7 @@
 
 use super::editor::{self, EditorStyle, Tab};
 use super::highlight::{Highlighter, SyntaxTheme};
-use super::managers::{ManagerKind, ManagerState};
+use super::managers::{BoardMsg, ManagerKind, ManagerState};
 use super::serial::{BAUD_RATES, MonitorBuffer, PlotData, SerialConn, SerialEvent};
 use super::widgets::{self, Icon};
 use crate::core::builder::{self, BuildRequest, BuildResult, Diagnostic, LogKind, Logger};
@@ -38,6 +38,7 @@ pub enum Msg {
     Rescanned(Box<Hardware>, Box<LibraryIndex>),
     Packages(ManagerKind, Result<Vec<PackageEntry>, String>),
     CliOpDone(ManagerKind, Result<String, String>),
+    Board(BoardMsg),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +138,7 @@ pub struct IdeApp {
     error_popup: Option<String>,
 
     managers: ManagerState,
+    first_run_checked: bool,
     sketchbook_cache: Option<(Instant, Vec<(String, PathBuf)>)>,
 }
 
@@ -197,6 +199,7 @@ impl IdeApp {
             pending: None,
             error_popup: None,
             managers: ManagerState::default(),
+            first_run_checked: false,
             sketchbook_cache: None,
         };
         app.apply_style();
@@ -844,6 +847,23 @@ impl IdeApp {
                 Msg::Rescanned(hw, libs) => {
                     self.hw = Arc::new(*hw);
                     self.libs = Arc::new(*libs);
+                    if !self.first_run_checked {
+                        self.first_run_checked = true;
+                        if self.prefs.auto_install_boards && !self.prefs.boards_auto_installed {
+                            self.log(
+                                LogKind::Info,
+                                "First start: installing all official Arduino boards in the background \
+                                 (Arduino AVR Boards first). You can keep working or cancel it in the Boards Manager.",
+                            );
+                            let data = self.dirs.data.clone();
+                            self.managers.start_first_run_install(
+                                &self.prefs,
+                                &data,
+                                self.tx.clone(),
+                                self.ctx.clone(),
+                            );
+                        }
+                    }
                     if self.fqbn.is_none()
                         && let Some(f) = self
                             .ports
@@ -863,6 +883,32 @@ impl IdeApp {
                     self.managers.op_done(kind, r);
                     self.rescan();
                 }
+                Msg::Board(m) => match m {
+                    BoardMsg::Changed => self.rescan(),
+                    BoardMsg::Done { auto, result } => {
+                        match &result {
+                            Ok(s) => {
+                                self.log(LogKind::Success, s);
+                                self.status = s.clone();
+                                if auto {
+                                    self.prefs.boards_auto_installed = true;
+                                    self.save_prefs();
+                                }
+                            }
+                            Err(e) => {
+                                self.log(LogKind::Error, e);
+                                self.status = e.lines().next().unwrap_or_default().to_string();
+                            }
+                        }
+                        self.managers.handle_board_msg(BoardMsg::Done { auto, result });
+                        self.rescan();
+                    }
+                    other => {
+                        if let Some(line) = self.managers.handle_board_msg(other) {
+                            self.log(LogKind::Info, &line);
+                        }
+                    }
+                },
             }
         }
     }
@@ -1789,9 +1835,11 @@ impl IdeApp {
     }
 
     fn manager_panel(&mut self, ui: &mut Ui, kind: ManagerKind) {
-        let actions = self.managers.ui(ui, kind, &self.hw, &self.libs, &self.prefs);
+        let data = self.dirs.data.clone();
+        let actions = self.managers.ui(ui, kind, &self.hw, &self.libs, &self.prefs, &data);
         for a in actions {
-            self.managers.run(a, &self.prefs, self.tx.clone(), self.ctx.clone());
+            self.managers
+                .run(a, &self.prefs, &data, self.tx.clone(), self.ctx.clone());
         }
     }
 
@@ -1803,6 +1851,17 @@ impl IdeApp {
             }
             ui.separator();
             ui.label(&self.status);
+            if let Some(j) = self.managers.board_job() {
+                ui.separator();
+                ui.spinner();
+                if ui
+                    .add(egui::Label::new(j.summary()).sense(egui::Sense::click()))
+                    .on_hover_text("Open the Boards Manager")
+                    .clicked()
+                {
+                    self.side = Some(SideView::Boards);
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let port = self.port.clone().unwrap_or_else(|| "[not connected]".into());
                 ui.label(format!("{} on {}", self.board_name(), port));
@@ -2365,7 +2424,13 @@ impl IdeApp {
                             ui.label(RichText::new(format!("0 = auto ({})", self.prefs.effective_jobs())).weak());
                         });
                         ui.end_row();
-                        ui.label("arduino-cli (package manager)");
+                        ui.label("Boards");
+                        ui.checkbox(
+                            &mut self.prefs.auto_install_boards,
+                            "Install all official Arduino boards automatically on first start",
+                        );
+                        ui.end_row();
+                        ui.label("arduino-cli (Library Manager)");
                         ui.horizontal(|ui| {
                             let cur = self
                                 .prefs

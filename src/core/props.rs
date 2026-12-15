@@ -168,9 +168,22 @@ impl Props {
 
     /// Like [`Props::expand`] but unknown placeholders are removed.
     pub fn expand_clean(&self, input: &str) -> String {
-        let s = self.expand(input);
+        // Removing an inner unknown placeholder can leave an outer one
+        // (`{a.{x}}` -> `{a.}`), so repeat until nothing changes.
+        let mut s = input.to_string();
+        for _ in 0..4 {
+            let next = self.strip_unknown(&self.expand(&s));
+            if next == s {
+                break;
+            }
+            s = next;
+        }
+        s
+    }
+
+    fn strip_unknown(&self, s: &str) -> String {
         let mut out = String::with_capacity(s.len());
-        let mut rest = s.as_str();
+        let mut rest = s;
         while let Some(start) = rest.find('{') {
             out.push_str(&rest[..start]);
             let after = &rest[start + 1..];
@@ -195,6 +208,13 @@ impl Props {
             out.push_str(&rest[..start]);
             let after = &rest[start + 1..];
             match after.find('}') {
+                // Nested placeholder such as `{a.{b}}`: keep this brace and
+                // expand the inner one first; the outer one resolves on the
+                // next pass.
+                Some(end) if after[..end].contains('{') => {
+                    out.push('{');
+                    rest = after;
+                }
                 Some(end) => {
                     let key = &after[..end];
                     match self.get(key) {
@@ -272,6 +292,14 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert_eq!(p.get("name"), Some("L"));
         }
+    }
+
+    #[test]
+    fn nested_placeholders() {
+        let p = Props::parse("mode=dyn\nargs.dyn=-e main\nargs.build-dyn=-r\n");
+        assert_eq!(p.expand("x {args.{mode}} y"), "x -e main y");
+        assert_eq!(p.expand("{args.build-{mode}}"), "-r");
+        assert_eq!(p.expand_clean("{args.{nope}}"), "");
     }
 
     #[test]

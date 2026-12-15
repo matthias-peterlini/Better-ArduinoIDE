@@ -208,7 +208,7 @@ pub fn build_properties(
     if core_platform.path != platform.path {
         props.merge(&platform.props);
     }
-    props.merge(&hw.tool_props(&platform.vendor));
+    props.merge(&hw.tool_props(platform));
     props.merge(&board_props);
 
     let core_path = core_platform.path.join("cores").join(core_name);
@@ -292,8 +292,10 @@ impl Runner {
     /// Run a command; output is captured and logged at once.
     fn run(&self, cmdline: &str) -> Result<(String, String)> {
         let args = split_command_line(cmdline);
+        // An empty recipe (e.g. `recipe.objcopy.eep.pattern=`) is a no-op,
+        // as in arduino-cli.
         let Some((prog, rest)) = args.split_first() else {
-            bail!("empty recipe")
+            return Ok((String::new(), String::new()));
         };
         if self.verbose {
             (self.logger)(LogKind::Command, cmdline);
@@ -414,7 +416,9 @@ fn recipe_for(path: &Path) -> Option<&'static str> {
     match ext.as_ref() {
         "c" => Some("recipe.c.o.pattern"),
         "cpp" | "cc" | "cxx" => Some("recipe.cpp.o.pattern"),
-        "S" | "s" => Some("recipe.S.o.pattern"),
+        // Only upper-case `.S`, as arduino-cli: lower-case `.s` files are
+        // often for other toolchains (e.g. Keil startup files).
+        "S" => Some("recipe.S.o.pattern"),
         _ => None,
     }
 }
