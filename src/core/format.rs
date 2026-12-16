@@ -2,7 +2,7 @@
 //! fast built-in re-indenter.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const CLANG_STYLE: &str = "{BasedOnStyle: LLVM, IndentWidth: 2, ColumnLimit: 0, AllowShortFunctionsOnASingleLine: Empty, AllowShortIfStatementsOnASingleLine: false, SortIncludes: false, IndentCaseLabels: true}";
 
@@ -16,7 +16,7 @@ pub fn format_source(src: &str, tab_size: usize) -> String {
 
 fn clang_format(src: &str, tab_size: usize) -> Option<String> {
     let style = CLANG_STYLE.replace("IndentWidth: 2", &format!("IndentWidth: {tab_size}"));
-    let mut child = Command::new("clang-format")
+    let mut child = super::command("clang-format")
         .arg(format!("--style={style}"))
         .arg("--assume-filename=sketch.cpp")
         .stdin(Stdio::piped())

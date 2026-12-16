@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -300,7 +300,7 @@ impl Runner {
         if self.verbose {
             (self.logger)(LogKind::Command, cmdline);
         }
-        let out = Command::new(prog)
+        let out = super::command(prog)
             .args(rest)
             .stdin(Stdio::null())
             .output()
@@ -329,7 +329,7 @@ pub fn run_streaming(cmdline: &str, logger: &Logger, cancel: &Arc<AtomicBool>, e
     if echo {
         logger(LogKind::Command, cmdline);
     }
-    let mut child = Command::new(prog)
+    let mut child = super::command(prog)
         .args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

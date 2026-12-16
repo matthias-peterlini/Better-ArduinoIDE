@@ -51,7 +51,7 @@ pub struct Cli {
 
 impl Cli {
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(&self.path);
+        let mut c = super::command(&self.path);
         c.args(args);
         if !self.additional_urls.is_empty() {
             c.arg("--additional-urls").arg(self.additional_urls.join(","));

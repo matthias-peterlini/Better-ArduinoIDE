@@ -1,6 +1,6 @@
 [package]
 name = "better-arduino-ide"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 authors = ["Matthias Peterlini"]
 description = "A fast, native Arduino IDE written in Rust"
